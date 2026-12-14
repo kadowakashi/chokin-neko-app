@@ -306,6 +306,13 @@
       $("#backupFile").value = "";
       return;
     }
+    try {
+      analyzed.restoreBaseline = await options.captureBaseline();
+    } catch (error) {
+      showReadError(error?.message || "現在の保存状態を確認できません。再読み込み後にお試しください。");
+      $("#backupFile").value = "";
+      return;
+    }
     candidate = analyzed;
     renderCandidate();
     const dialog = $("#restorePreviewDialog");
@@ -328,7 +335,7 @@
     }
     if (!result?.ok) {
       restoring = false;
-      button.disabled = false;
+      button.disabled = result?.baselineConflict === true;
       status.textContent = result?.preflightBlocked === true
         ? result.message
         : result?.rollbackOk === false

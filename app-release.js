@@ -1,6 +1,6 @@
 (function (root) {
   'use strict';
-  const revision = 'r23';
+  const revision = 'r24';
   root.ChokinRelease = Object.freeze({
     revision,
     shellCache: `chokin-v100-shell-${revision}`

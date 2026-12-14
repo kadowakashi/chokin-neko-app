@@ -1,10 +1,10 @@
-importScripts('./app-release.js?v=1');
+importScripts('./app-release.js?v=2');
 
 const SHELL_CACHE = self.ChokinRelease.shellCache;
 const RUNTIME_CACHE = 'chokin-v100-runtime-assets-r1';
 
 const SHELL_ASSETS = [
-  './', './index.html', './app-release.js?v=1', './favicon.svg', './manifest.webmanifest',
+  './', './index.html', './app-release.js?v=2', './favicon.svg', './manifest.webmanifest',
   './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png', './icons/apple-touch-icon.png',
   './assets/decor/cat-face-silhouette-white-eyes.svg', './assets/decor/paw-heart-wide-trail.svg', './assets/decor/yarn-y2.svg',
   './assets/hero/hero-banner-cat-room-v1.webp',
@@ -15,7 +15,7 @@ const SHELL_ASSETS = [
   './visual-assets.js', './cat-image-processor.js', './onboarding.js', './gacha-transaction.js', './cat-collection.js',
   './cat-coins.js', './daily-note.js', './cat-characters.js', './game-effects.js', './asset-loader.js',
   './canvas-effects.js', './capsule-gacha-animation.js', './goal-history.js', './savings-goal.js', './badges.js',
-  './restore-preview.js?v=1.6', './app.js?v=1.0.11', './assets/manifest.json', './assets/cats/cat-catalog.json',
+  './restore-preview.js?v=1.7', './app.js?v=1.0.12', './assets/manifest.json', './assets/cats/cat-catalog.json',
   './cat-life-financial-activation.js?v=1', './cat-life-startup.js?v=4', './cat-life-restore.js?v=3', './cat-life-coordination.js?v=3', './cat-life-financial.js?v=1', './cat-life-financial-transaction.js?v=4', './cat-life-financial-runtime.js?v=2',
   './cat-life-goal-progression.js?v=1', './cat-life-goal-progression-runtime.js?v=2',
   './cat-life-runtime.js?v=2', './cat-life.js?v=1', './cat-life-view.js?v=5', './cat-life-events.js?v=2', './backup-v2.js?v=5', './assets/cats/cat-world.json?v=1'

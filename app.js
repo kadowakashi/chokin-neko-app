@@ -30,7 +30,7 @@
     {key:'fever',min:1000,max:Infinity,label:'FEVER SAVE!',level:5,minCats:3,maxCats:3}
   ]);
   const defaults = {version: 1, entries: [], settings: {sound: true, vibration: true, effects: true}, futureSettings: {}, quickAmounts: DEFAULT_QUICK_AMOUNTS};
-  let state; let formMode = 'save'; let deletingId = null; let revengeAmount = 0; let quickLocked = false; let gachaLocked = false; let pendingQuickId = null; let undoTimer = null; let amountAnimationToken = 0; let previewActive = false; let capsuleGachaSession = null; let celebrationReturnFocus = null; let collectionFilter = 'all'; const calendarNow = new Date(); let calendarYear = calendarNow.getFullYear(); let calendarMonth = calendarNow.getMonth();
+  let state; let quickAmountsShown; let formMode = 'save'; let deletingEntry = null; let revengeAmount = 0; let quickLocked = false; let gachaLocked = false; let pendingQuickEntry = null; let undoTimer = null; let amountAnimationToken = 0; let previewActive = false; let capsuleGachaSession = null; let celebrationReturnFocus = null; let collectionFilter = 'all'; const calendarNow = new Date(); let calendarYear = calendarNow.getFullYear(); let calendarMonth = calendarNow.getMonth();
   let catLifeRuntimePromise = null;
   let catLifeViewModulePromise = null;
   let catLifeEventsRuntimePromise = null;
@@ -91,7 +91,7 @@
   function financialActivationLoad(){return window.ChokinCatLifeFinancialActivation?.load(localStorage)||{status:'storage_error',state:null};}
   function currentMainForLife(){const raw=localStorage.getItem(KEY);if(raw===null)return {entries:structuredClone(state.entries)};const main=normalizeMainBackupData(JSON.parse(raw));if(!main)throw new Error('保存状態を確認できません。');return {entries:main.entries};}
   function currentCollection(){const raw=localStorage.getItem(window.ChokinCollection.key);return raw===null?window.ChokinCollection.exportData():JSON.parse(raw);}
-  async function runCatLifeOperation(callback,{recover=false,financial:financialOperation=false}={}) {
+  async function runCatLifeOperation(callback,{recover=false,financial:financialOperation=false,requireCleanGacha=false}={}) {
     const [financial,progression]=await Promise.all([loadFinancialRuntime(),loadGoalProgressionRuntime()]);
     return window.ChokinCatLifeCoordination.run(()=>{
       if(recover&&financial?.pending()){
@@ -102,7 +102,7 @@
       if(financial?.pending())throw new Error('未完了の猫の暮らし保存があります。再読み込みしてください。');
       if(recover&&progression?.pending())progression.recover();
       if(progression?.pending())throw new Error('未完了の猫の貯金保存があります。再読み込みしてください。');
-      if(!ensureGachaStorageReady())throw new Error(gachaRecoveryMessage);
+      if(!(requireCleanGacha?window.ChokinGachaTransaction.isReady():ensureGachaStorageReady()))throw new Error(gachaRecoveryMessage);
       return callback(financial,progression);
     },{recovery:recover,financial:financialOperation});
   }
@@ -135,30 +135,77 @@
     },{recover:true,financial:true});showGoalProgressionSettlement(result.settlement);return result;}
     catch(error){console.warn('猫たちの貯金の週次処理を安全に停止しました。',error);return {status:'runtime_error',committed:false};}
   }
-  async function persistEntryState(nextState,timestamp=new Date()){
-    if(!CAT_LIFE_GOAL_PROGRESSION_AVAILABLE){state=nextState;saveState();return {status:'legacy_saved',committed:true,mainState:state};}
-    const result=await runCatLifeOperation((financial,progression)=>{
-      const activation=progression.loadActivation();
-      if(activation.status!=='ok'||activation.state.enabled!==true){state=nextState;saveState();return {status:activation.status==='invalid'?'progression_safe_stop':'not_activated',committed:true,mainState:state};}
-      const financialActivation=financialActivationLoad();
-      if(financialActivation.status!=='ok'||financialActivation.state.enabled!==true){state=nextState;saveState();return {status:'financial_not_activated',committed:true,mainState:state};}
-      const result=progression.commitMain({afterMain:nextState,timestamp});
-      if(result.committed!==true)throw new Error('猫たちの貯金と記録を同時に保存できませんでした。');
-      state=result.mainState;
-      return result;
-    },{recover:true,financial:true});showGoalProgressionSettlement(result.settlement);return result;
+  const sameSavedValue = (left,right) => JSON.stringify(left)===JSON.stringify(right);
+  const mainConflict = '別の画面で保存内容が変わりました。再読み込みして内容を確認してください。';
+  const mainLockUnavailable = 'この環境では安全に保存できません。対応しているブラウザで開いてください。';
+  function applyMainIntent(live,intent){
+    switch(intent.type){
+      case 'add': {
+        const matching=live.entries.filter(entry=>entry.id===intent.entry.id);
+        if(!matching.length)return {...live,entries:[intent.entry,...live.entries]};
+        if(matching.length===1&&sameSavedValue(matching[0],intent.entry))return live;
+        break;
+      }
+      case 'delete': {
+        const matching=live.entries.filter(entry=>entry.id===intent.expected.id);
+        if(!matching.length)return live;
+        if(matching.length===1&&sameSavedValue(matching[0],intent.expected))return {...live,entries:live.entries.filter(entry=>entry.id!==intent.expected.id)};
+        break;
+      }
+      case 'clear':
+        if(sameSavedValue(live.entries,intent.expected))return live.entries.length?{...live,entries:[]}:live;
+        break;
+      case 'setting':
+        if(live.settings[intent.key]===intent.value)return live;
+        if(live.settings[intent.key]===intent.expected)return {...live,settings:{...live.settings,[intent.key]:intent.value}};
+        break;
+      case 'quickAmounts':
+        if(sameSavedValue(live.quickAmounts,intent.values))return live;
+        if(sameSavedValue(live.quickAmounts,intent.expected))return {...live,quickAmounts:intent.values};
+        break;
+      default: throw new TypeError('Unknown main save intent');
+    }
+    throw new Error(mainConflict);
   }
-  async function persistMetadataState(nextState,timestamp=new Date()){
-    if(!CAT_LIFE_GOAL_PROGRESSION_AVAILABLE){state=nextState;saveState();return;}
-    await runCatLifeOperation((financial,progression)=>{
-      const financialActivation=financialActivationLoad();
-      const financialEnabled=financialActivation.status==='ok'&&financialActivation.state.enabled===true;
-      if(financialEnabled&&progression?.isEnabled()){
+  async function persistMainIntent(intent){
+    if(!window.ChokinCatLifeCoordination?.supported)throw new Error(mainLockUnavailable);
+    const result=await runCatLifeOperation((financial,progression)=>{
+      const raw=localStorage.getItem(KEY), saved=raw===null?structuredClone(defaults):JSON.parse(raw);
+      if(!saved||!Array.isArray(saved.entries)||!saved.entries.every(validEntry)||!saved.settings||typeof saved.settings!=='object'||Array.isArray(saved.settings))throw new Error('保存状態を確認できません。現在の記録には上書きしていません。');
+      const live={...defaults,...saved,settings:{...defaults.settings,...saved.settings},quickAmounts:validQuickAmounts(saved.quickAmounts)?saved.quickAmounts:[...DEFAULT_QUICK_AMOUNTS]};
+      const next=applyMainIntent(live,intent);
+      if(next===live){state=live;return {committed:false};}
+
+      const activation=financialActivationLoad();
+      const progressionEnabled=CAT_LIFE_GOAL_PROGRESSION_AVAILABLE&&activation.status==='ok'&&activation.state.enabled===true&&progression?.isEnabled();
+      const metadata=intent.type==='setting'||intent.type==='quickAmounts';
+      const timestamp=new Date();
+      if(progressionEnabled&&!metadata){
+        const committed=progression.commitMain({afterMain:next,timestamp});
+        if(committed.committed!==true)throw new Error('猫たちの貯金と記録を同時に保存できませんでした。再読み込み後に記録を確認してください。');
+        state=committed.mainState;
+        return committed;
+      }
+      let expectedRaw=raw;
+      if(progressionEnabled){
         const settled=progression.settle({timestamp});
         if(settled.pending||settled.safeStop)throw new Error('猫たちの貯金を確認できませんでした。');
+        // A settlement can reserialize the original main without changing it.
+        if(settled.committed)expectedRaw=JSON.stringify(saved);
       }
-      state=nextState;saveState();
+      if(localStorage.getItem(KEY)!==expectedRaw)throw new Error(mainConflict);
+      const nextRaw=JSON.stringify(next);
+      localStorage.setItem(KEY,nextRaw);
+      if(localStorage.getItem(KEY)!==nextRaw)throw new Error('保存結果を確認できません。再読み込み後に記録を確認してください。');
+      state=next;
+      return {committed:true};
     },{recover:true,financial:true});
+    showGoalProgressionSettlement(result.settlement);
+    return result.committed;
+  }
+  function reportMainSaveFailure(error,fallback){
+    if(error.message===mainConflict||error.message===mainLockUnavailable)alert(error.message);
+    else{console.warn('保存結果を確認できませんでした。',error);alert(fallback+'。再読み込み後に記録を確認してください。');}
   }
   async function activateOwnedLegacyCatLife(timestamp=new Date().toISOString()){
     if(!CAT_LIFE_ENABLED)return {status:'disabled',committed:false,created:[]};
@@ -354,6 +401,17 @@
   function restoreStorageKeys(extraKeys=[]) {
     return [KEY,window.ChokinCollection.key,window.ChokinCoins.key,window.ChokinSavingsGoal.getStorageKey(),window.ChokinGoalHistory.getStorageKey(),window.ChokinBadges.getStorageKey(),window.ChokinDailyNotes.getStorageKey(),...extraKeys];
   }
+  function readRestoreBaseline(){
+    const keys=restoreStorageKeys([CAT_LIFE_STORAGE_KEY,CAT_LIFE_EVENTS_STORAGE_KEY,CAT_LIFE_FINANCIAL_STORAGE_KEY,CAT_LIFE_FINANCIAL_ACTIVATION_KEY,CAT_LIFE_GOAL_PROGRESSION_KEY,CAT_LIFE_GOAL_PROGRESSION_ACTIVATION_KEY]);
+    return keys.map(key=>localStorage.getItem(key));
+  }
+  function captureRestoreBaseline(){
+    if(!window.ChokinCatLifeCoordination?.supported)throw new Error(mainLockUnavailable);
+    return window.ChokinCatLifeCoordination.run(()=>{
+      if(!window.ChokinCatLifeCoordination.canRead())throw new Error('未完了の保存があります。再読み込み後に復元してください。');
+      return readRestoreBaseline();
+    });
+  }
   function captureRestoreSnapshot(extraKeys=[]) {
     return {state:structuredClone(state),collection:window.ChokinCollection.exportData(),coins:window.ChokinCoins.exportData(),goal:window.ChokinSavingsGoal.exportData(),history:window.ChokinGoalHistory.exportData(),badges:window.ChokinBadges.exportData(),dailyNotes:window.ChokinDailyNotes.exportData(),raw:new Map(restoreStorageKeys(extraKeys).map(key=>[key,localStorage.getItem(key)]))};
   }
@@ -419,9 +477,12 @@
   async function applyRestoreCandidate(candidate) {
     let catLifeRuntime,backupRuntime,eventRuntime,progressionRuntime;
     try{
+      if(!window.ChokinCatLifeCoordination?.supported)throw new Error(mainLockUnavailable);
       await import('./cat-life-restore.js?v=3');
       [catLifeRuntime,backupRuntime,eventRuntime,progressionRuntime]=await Promise.all([loadCatLifeRuntime(),loadBackupV2Runtime(),loadCatLifeEventsRuntime(),loadGoalProgressionRuntime()]);
       return await runCatLifeOperation(()=>{
+        const baseline=readRestoreBaseline();
+        if(candidate.restoreBaseline?.length!==baseline.length||!baseline.every((raw,index)=>raw===candidate.restoreBaseline[index]))return {ok:false,rollbackOk:true,preflightBlocked:true,baselineConflict:true,message:'プレビューを開いた後に保存内容が変わりました。いったん閉じ、ファイルを選び直してから復元してください。'};
         const version=candidate.backup.backupVersion;
         if(version===BACKUP_VERSION){
           const preflight=window.ChokinRestorePreview.preflightBackupV1Restore(candidate.backup,localStorage.getItem(CAT_LIFE_STORAGE_KEY),localStorage.getItem(CAT_LIFE_EVENTS_STORAGE_KEY),localStorage.getItem(CAT_LIFE_FINANCIAL_STORAGE_KEY),localStorage.getItem(CAT_LIFE_GOAL_PROGRESSION_KEY));
@@ -443,7 +504,7 @@
         const transaction=backupRuntime.runSynchronous({capture:()=>captureRestoreSnapshot(extraKeys),apply:()=>applyRestoreData(candidate,v2?catLifeRuntime:null,v2?eventRuntime:null),verify:()=>verifyRestoredStorage(candidate,v2?catLifeRuntime:null,v2?eventRuntime:null),rollback:restoreRawSnapshot});
         if(!transaction.ok)return {ok:false,rollbackOk:transaction.rollbackOk,message:transaction.error instanceof Error?transaction.error.message:'復元処理に失敗しました。'};
         return {ok:true,partial:!v2&&(!candidate.inspections.goal.valid||!candidate.inspections.history.valid||!candidate.inspections.badges.valid||candidate.inspections.collection.state==='partial'||candidate.inspections.coins.state==='partial'||candidate.inspections.dailyNotes.invalidItems>0)};
-      },{financial:candidate?.has?.catLifeFinancialActivation&&candidate.inspections.catLifeFinancialActivation.state?.enabled===true});
+      },{financial:true,requireCleanGacha:true});
     }catch(error){return {ok:false,rollbackOk:true,preflightBlocked:true,message:error instanceof Error?error.message:'復元準備に失敗しました。'};}
   }
   function finishRestore(result) {
@@ -520,7 +581,8 @@
     const collectionStats=window.ChokinCollection.getStats(),progress=$('#homeCollectionProgress b');if(progress)progress.textContent=`${collectionStats.obtained} / ${collectionStats.total}匹`;
     renderList($('#recentList'), state.entries.slice(0,4)); renderList($('#historyList'), state.entries); renderQuickButtons();
     Object.entries(state.settings).forEach(([k,v]) => { $(`#${k}`).checked = v; });
-    document.querySelectorAll('[data-quick-input]').forEach((input, index) => { input.value = state.quickAmounts[index]; });
+    quickAmountsShown=state.quickAmounts;
+    document.querySelectorAll('[data-quick-input]').forEach((input, index) => { input.value = quickAmountsShown[index]; });
     renderCollection(); renderCoins(); window.ChokinDailyNotes.renderHome(); window.ChokinSavingsGoal.renderHome(); window.ChokinBadges.renderSettings(); if ($('#calendar')?.classList.contains('active')) renderCalendar(); if ($('#badges')?.classList.contains('active')) window.ChokinBadges.renderScreen();
   }
   function renderQuickButtons() {
@@ -534,16 +596,16 @@
   }
   function showWelcomeCoin(){const toast=document.createElement('div');toast.className='coin-welcome-toast';toast.innerHTML=`<b>ウェルカムねこコイン</b><strong>${coinIcon()} ＋1</strong>`;document.body.append(toast);setTimeout(()=>toast.remove(),3600);}
   function showQuickUndo(entry) {
-    const toast = $('#quickUndo'); if (!pendingQuickId || pendingQuickId !== entry.id) return;
+    const toast = $('#quickUndo'); if (pendingQuickEntry?.id !== entry.id) return;
     clearTimeout(undoTimer); $('#quickUndoText').textContent = `${yen(entry.amount)}を貯金しました`;
-    toast.hidden = false; undoTimer = setTimeout(() => { toast.hidden = true; pendingQuickId = null; }, 5000);
+    toast.hidden = false; undoTimer = setTimeout(() => { toast.hidden = true; pendingQuickEntry = null; }, 5000);
   }
   async function quickSave(amount) {
     if (quickLocked || !Number.isInteger(amount) || amount <= 0) return;
     quickLocked = true; renderQuickButtons();
     const entry = {id:crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`, type:'save', amount, category:null, memo:'', createdAt:new Date().toISOString(), quick:true};
-    try{const next=structuredClone(state);next.entries.unshift(entry);await persistEntryState(next,new Date());pendingQuickId=entry.id;const dailyCoinAwarded=window.ChokinCoins.awardDaily();enhancedCelebrate(entry,null,false,null,{dailyCoinAwarded});}
-    catch(error){console.error('貯金を保存できませんでした。',error);quickLocked=false;render();alert('保存に失敗しました。再読み込み後にもう一度お試しください。');}
+    try{if(!await persistMainIntent({type:'add',entry})){quickLocked=false;render();return;}pendingQuickEntry=entry;const dailyCoinAwarded=window.ChokinCoins.awardDaily();enhancedCelebrate(entry,null,false,null,{dailyCoinAwarded});}
+    catch(error){quickLocked=false;renderQuickButtons();reportMainSaveFailure(error,'貯金を保存できませんでした');}
   }
   function renderList(el, entries) {
     el.innerHTML = entries.length ? entries.map(x => `<article class="record"><div><b>${x.type==='save'?'貯金':categoryNames[x.category]}</b> <span class="tag">${x.type==='save'?'未来へ':x.category==='regret'?'記録済み':categoryNames[x.category]}</span><small>${new Date(x.createdAt).toLocaleString('ja-JP',{dateStyle:'short',timeStyle:'short'})}${x.memo ? `　${escapeHtml(x.memo)}` : ''}</small></div><div><b>${yen(x.amount)}</b>${el.id==='historyList'?` <button class="delete" aria-label="削除" data-delete="${x.id}">×</button>`:''}</div></article>`).join('') : '<p class="sub">まだ記録はありません。最初のイベントを起こしましょう。</p>';
@@ -745,13 +807,13 @@
     }catch(error){console.error('ねこガチャを開始できませんでした。',error);if(committed&&result)showGachaFallback(plan,result);else{syncGachaStores();gachaLocked=false;render();alert(gachaStorageMessage);}}
   }
   window.ChokinCatLifeBridge=Object.freeze({enabled:CAT_LIFE_ENABLED,eventsEnabled:CAT_LIFE_EVENTS_ENABLED,ensureLoaded:loadCatLifeRuntime,activateLegacy:activateOwnedLegacyCatLife});
-  function closeEvent() { const wasPreview = previewActive, quickEntry = !wasPreview && pendingQuickId && state.entries.find(entry => entry.id === pendingQuickId), box=$('#celebration'); capsuleGachaSession?.cleanup(); capsuleGachaSession=null; previewActive = false; amountAnimationToken++; window.ChokinCanvasFX?.stop(true); window.ChokinAssets?.clear($('#sceneVisual')); if(box.contains(document.activeElement)){const target=celebrationReturnFocus?.isConnected?celebrationReturnFocus:document.querySelector(wasPreview?'#settings [data-nav="home"]':'[data-nav="home"]');target?.focus({preventScroll:true});if(box.contains(document.activeElement))document.activeElement.blur();} box.className='celebration'; box.setAttribute('aria-hidden','true'); $('#sceneVisual').innerHTML=''; $('#saveCheer').innerHTML=''; $('#saveCheer').className='save-cheer-layer'; $('#particles').innerHTML=''; $('#closeEvent').textContent='ホームへ'; quickLocked = false; gachaLocked=false; navigate(wasPreview ? 'settings' : 'home'); render(); celebrationReturnFocus=null; window.ChokinBadges.evaluate(); if (quickEntry) showQuickUndo(quickEntry); }
+  function closeEvent() { const wasPreview = previewActive, quickEntry = !wasPreview && pendingQuickEntry && state.entries.find(entry => entry.id === pendingQuickEntry.id), box=$('#celebration'); capsuleGachaSession?.cleanup(); capsuleGachaSession=null; previewActive = false; amountAnimationToken++; window.ChokinCanvasFX?.stop(true); window.ChokinAssets?.clear($('#sceneVisual')); if(box.contains(document.activeElement)){const target=celebrationReturnFocus?.isConnected?celebrationReturnFocus:document.querySelector(wasPreview?'#settings [data-nav="home"]':'[data-nav="home"]');target?.focus({preventScroll:true});if(box.contains(document.activeElement))document.activeElement.blur();} box.className='celebration'; box.setAttribute('aria-hidden','true'); $('#sceneVisual').innerHTML=''; $('#saveCheer').innerHTML=''; $('#saveCheer').className='save-cheer-layer'; $('#particles').innerHTML=''; $('#closeEvent').textContent='ホームへ'; quickLocked = false; gachaLocked=false; navigate(wasPreview ? 'settings' : 'home'); render(); celebrationReturnFocus=null; window.ChokinBadges.evaluate(); if (quickEntry) showQuickUndo(quickEntry); }
   function setupQuickSettings() {
     const host = $('#settings'); if (!host || $('#quickSettings')) return;
     const section = document.createElement('section'); section.id = 'quickSettings'; section.className = 'quick-settings';
     section.innerHTML = `<h3>クイック貯金金額</h3><p>ホーム画面に表示する5つの金額です。</p><div class="quick-settings-grid">${state.quickAmounts.map((amount,index) => `<label>金額${index+1}<input type="number" min="1" step="1" inputmode="numeric" value="${amount}" data-quick-input></label>`).join('')}</div><button id="saveQuickAmounts" class="data-button">クイック金額を保存</button>`;
     const dataTools = host.querySelector('.data-tools'); host.insertBefore(section, dataTools || null);
-    $('#saveQuickAmounts').onclick = async () => { const values = [...section.querySelectorAll('[data-quick-input]')].map(input => Number(input.value)); if (!validQuickAmounts(values)) { alert('5つすべてに、1円以上の整数を入力してください。'); return; } const next=structuredClone(state);next.quickAmounts=values;try{await persistMetadataState(next);renderQuickButtons();alert('クイック貯金金額を保存しました。');}catch(error){console.error('クイック貯金金額を保存できませんでした。',error);alert('保存に失敗しました。');} };
+    $('#saveQuickAmounts').onclick = async () => { const values = [...section.querySelectorAll('[data-quick-input]')].map(input => Number(input.value)); if (!validQuickAmounts(values)) { alert('5つすべてに、1円以上の整数を入力してください。'); return; } try{const changed=await persistMainIntent({type:'quickAmounts',values,expected:quickAmountsShown});quickAmountsShown=state.quickAmounts;renderQuickButtons();if(changed)alert('クイック貯金金額を保存しました。');}catch(error){reportMainSaveFailure(error,'クイック貯金金額を保存できませんでした');} };
   }
   function setupEffectPreview() {
     const host = $('#settings'); if (!host || $('#effectPreview')) return;
@@ -778,20 +840,20 @@
   function setupPwaSupport(){const host=$('#settings'),tools=host?.querySelector('.data-tools');if(!tools||$('#pwaDiagnostics'))return;const install=document.createElement('button');install.className='data-button';install.textContent='スマホのホーム画面に追加';tools.append(install);const diagnostic=document.createElement('button');diagnostic.id='pwaDiagnostics';diagnostic.className='data-button';diagnostic.textContent='PWA・公開診断';tools.append(diagnostic);const dialog=document.createElement('dialog');dialog.className='cat-diagnostics-dialog';dialog.innerHTML='<button class="cat-detail-close" aria-label="閉じる">×</button><div id="pwaDiagnosticsBody"></div>';document.body.append(dialog);const close=()=>dialog.close();dialog.querySelector('.cat-detail-close').onclick=close;dialog.addEventListener('click',event=>{if(event.target===dialog)close();});install.onclick=()=>{$('#pwaDiagnosticsBody').innerHTML='<h3>スマホのホーム画面に追加</h3><p><b>Android</b><br>Chromeのメニュー → ホーム画面に追加 → インストール</p><p><b>iPhone</b><br>Safariで開く → 共有 → ホーム画面に追加</p><small>OSやブラウザにより表示名が異なる場合があります。</small>';dialog.showModal();};diagnostic.onclick=async()=>{let registration=null;try{registration=await navigator.serviceWorker?.getRegistration();}catch{}const images=[...document.querySelectorAll('#catGallery img')],loaded=images.filter(image=>image.complete&&image.naturalWidth>0).length,manifest=document.querySelector('link[rel="manifest"]');$('#pwaDiagnosticsBody').innerHTML=`<h3>PWA・公開診断</h3><p>現在のURL：${escapeHtml(location.href)}<br>HTTPS：${location.protocol==='https:'?'はい':'いいえ'}<br>localhost：${['localhost','127.0.0.1'].includes(location.hostname)?'はい':'いいえ'}<br>Service Worker対応：${'serviceWorker' in navigator?'はい':'いいえ'}<br>登録状態：${registration?.active?.state||registration?.waiting?.state||registration?.installing?.state||'未登録'}<br>制御状態：${navigator.serviceWorker?.controller?'制御中':'未制御'}<br>Manifest URL：${escapeHtml(manifest?new URL(manifest.href,document.baseURI).href:'なし')}<br>standalone：${matchMedia('(display-mode: standalone)').matches?'はい':'いいえ'}<br>通信状態：${navigator.onLine?'オンライン':'オフライン'}<br>猫画像：${loaded} / ${images.length}<br>アプリ：${escapeHtml(RELEASE_VERSION)}</p><strong>診断ではデータを変更していません</strong>`;dialog.showModal();};}
   function showUpdate(registration){if($('#pwaUpdate'))return;const notice=document.createElement('div');notice.id='pwaUpdate';notice.className='pwa-update';notice.innerHTML='<span>新しいバージョンがあります</span><button>更新する</button>';notice.hidden=$('#onboardingDialog')?.open===true||$('#dailyNoteDialog')?.open===true||$('#dailyNoteDeleteDialog')?.open===true;document.body.append(notice);notice.querySelector('button').onclick=()=>{window.__pwaRefreshing=true;registration.waiting?.postMessage({type:'SKIP_WAITING'});};}
   async function setupPwaRegistration(){if(!('serviceWorker' in navigator))return;try{const registration=await navigator.serviceWorker.register('./service-worker.js',{scope:'./'});if(registration.waiting)showUpdate(registration);registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)showUpdate(registration);});});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(window.__pwaRefreshing)location.reload();});}catch(error){console.warn('Service Workerを登録できませんでした。',error);}}
-  $('#entryForm').addEventListener('submit',async e=>{e.preventDefault();if(quickLocked)return;const amount=Math.floor(Number($('#amount').value));if(!Number.isFinite(amount)||amount<=0){$('#amount').setCustomValidity('1円以上の金額を入力してください。');$('#amount').reportValidity();return;}$('#amount').setCustomValidity('');quickLocked=true;const entry={id:crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`,type:formMode,amount,category:formMode==='spend'?$('#category').value:null,memo:$('#memo').value.trim(),createdAt:new Date().toISOString()};try{const next=structuredClone(state);next.entries.unshift(entry);await persistEntryState(next,new Date());const dailyCoinAwarded=entry.type==='save'&&window.ChokinCoins.awardDaily();enhancedCelebrate(entry,null,false,null,{dailyCoinAwarded});}catch(error){console.error('記録を保存できませんでした。',error);quickLocked=false;render();alert('保存に失敗しました。再読み込み後にもう一度お試しください。');}});
-  document.addEventListener('click', e=>{ const nav=e.target.closest('[data-nav]'); if(nav) navigate(nav.dataset.nav); const open=e.target.closest('[data-open]'); if(open) openForm(open.dataset.open); const quick=e.target.closest('[data-quick]'); if(quick) quickSave(Number(quick.dataset.quick)); const del=e.target.closest('[data-delete]'); if(del){deletingId=del.dataset.delete; $('#deleteDialog').showModal();} const filter=e.target.closest('[data-collection-filter]');if(filter){collectionFilter=filter.dataset.collectionFilter;renderCollection();}const collectionCat=e.target.closest('[data-collection-cat]');if(collectionCat)openCollectionDetail(collectionCat.dataset.collectionCat);if(e.target.matches('[data-tip]')){const t=$('#tip');t.textContent=e.target.dataset.tip;t.style.display='block';setTimeout(()=>t.style.display='none',3500);} });
+  $('#entryForm').addEventListener('submit',async e=>{e.preventDefault();if(quickLocked)return;const amount=Math.floor(Number($('#amount').value));if(!Number.isFinite(amount)||amount<=0){$('#amount').setCustomValidity('1円以上の金額を入力してください。');$('#amount').reportValidity();return;}$('#amount').setCustomValidity('');quickLocked=true;const entry={id:crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`,type:formMode,amount,category:formMode==='spend'?$('#category').value:null,memo:$('#memo').value.trim(),createdAt:new Date().toISOString()};try{if(!await persistMainIntent({type:'add',entry})){quickLocked=false;render();return;}const dailyCoinAwarded=entry.type==='save'&&window.ChokinCoins.awardDaily();enhancedCelebrate(entry,null,false,null,{dailyCoinAwarded});}catch(error){quickLocked=false;renderQuickButtons();reportMainSaveFailure(error,'記録を保存できませんでした');}});
+  document.addEventListener('click', e=>{ const nav=e.target.closest('[data-nav]'); if(nav) navigate(nav.dataset.nav); const open=e.target.closest('[data-open]'); if(open) openForm(open.dataset.open); const quick=e.target.closest('[data-quick]'); if(quick) quickSave(Number(quick.dataset.quick)); const del=e.target.closest('[data-delete]'); if(del){deletingEntry=state.entries.find(entry=>entry.id===del.dataset.delete); if(deletingEntry)$('#deleteDialog').showModal();} const filter=e.target.closest('[data-collection-filter]');if(filter){collectionFilter=filter.dataset.collectionFilter;renderCollection();}const collectionCat=e.target.closest('[data-collection-cat]');if(collectionCat)openCollectionDetail(collectionCat.dataset.collectionCat);if(e.target.matches('[data-tip]')){const t=$('#tip');t.textContent=e.target.dataset.tip;t.style.display='block';setTimeout(()=>t.style.display='none',3500);} });
   $('#closeEvent').onclick=closeEvent; $('#skipEvent').onclick=()=>capsuleGachaSession?capsuleGachaSession.skip():closeEvent(); $('#revenge').onclick=()=>{ closeEvent(); openForm('save', revengeAmount); };
   $('#catGacha').onclick=startCatGacha;
-  $('#confirmDelete').onclick=async()=>{try{const next=structuredClone(state);next.entries=next.entries.filter(x=>x.id!==deletingId);await persistEntryState(next,new Date());render();window.ChokinBadges.evaluate();}catch(error){console.error('記録を削除できませんでした。',error);alert('削除に失敗しました。');}};
-  $('#undoQuick').onclick=async()=>{if(!pendingQuickId)return;const id=pendingQuickId;try{const next=structuredClone(state);next.entries=next.entries.filter(entry=>entry.id!==id);await persistEntryState(next,new Date());pendingQuickId=null;clearTimeout(undoTimer);$('#quickUndo').hidden=true;render();window.ChokinBadges.evaluate();}catch(error){console.error('クイック貯金を取り消せませんでした。',error);alert('取り消しに失敗しました。');}};
-  ['sound','vibration','effects'].forEach(k=> $(`#${k}`).addEventListener('change',async e=>{const next=structuredClone(state);next.settings[k]=e.target.checked;try{await persistMetadataState(next);if(k==='effects'){window.ChokinSavingsGoal.renderHome();if($('#goal')?.classList.contains('active'))window.ChokinSavingsGoal.renderDetail();}}catch(error){console.error('設定を保存できませんでした。',error);e.target.checked=state.settings[k];}}));
+  $('#confirmDelete').onclick=async()=>{if(!deletingEntry)return;try{const changed=await persistMainIntent({type:'delete',expected:deletingEntry});render();if(changed)window.ChokinBadges.evaluate();}catch(error){reportMainSaveFailure(error,'記録を削除できませんでした');}};
+  $('#undoQuick').onclick=async()=>{const expected=pendingQuickEntry;if(!expected)return;try{const changed=await persistMainIntent({type:'delete',expected});if(pendingQuickEntry===expected){pendingQuickEntry=null;clearTimeout(undoTimer);$('#quickUndo').hidden=true;}render();if(changed)window.ChokinBadges.evaluate();}catch(error){reportMainSaveFailure(error,'クイック貯金を取り消せませんでした');}};
+  ['sound','vibration','effects'].forEach(k=> $(`#${k}`).addEventListener('change',async e=>{const value=e.target.checked;try{const changed=await persistMainIntent({type:'setting',key:k,value,expected:!value});e.target.checked=state.settings[k];if(changed&&k==='effects'){window.ChokinSavingsGoal.renderHome();if($('#goal')?.classList.contains('active'))window.ChokinSavingsGoal.renderDetail();}}catch(error){e.target.checked=state.settings[k];reportMainSaveFailure(error,'設定を保存できませんでした');}}));
   $('#exportBackup').onclick = exportBackup;
-  $('#clearEntries').onclick = async () => { if (!confirm('すべての貯金・出費記録を削除しますか？')) return; if (!confirm('この操作は元に戻せません。本当に削除しますか？')) return; try{const next=structuredClone(state);next.entries=[];await persistEntryState(next,new Date());render();window.ChokinBadges.evaluate();alert('すべての記録を削除しました。');}catch(error){console.error('記録を削除できませんでした。',error);alert('削除に失敗しました。');} };
+  $('#clearEntries').onclick = async () => { const expected=state.entries; if (!confirm('すべての貯金・出費記録を削除しますか？')) return; if (!confirm('この操作は元に戻せません。本当に削除しますか？')) return; try{const changed=await persistMainIntent({type:'clear',expected});render();if(changed){window.ChokinBadges.evaluate();alert('すべての記録を削除しました。');}}catch(error){reportMainSaveFailure(error,'記録を削除できませんでした');} };
   $('#calendarPrev').onclick=()=>shiftCalendarMonth(-1); $('#calendarNext').onclick=()=>shiftCalendarMonth(1); $('#calendarToday').onclick=showCurrentCalendarMonth;
   $('#calendarGrid').addEventListener('click',event=>{const day=event.target.closest('[data-calendar-day]');if(day)openCalendarDay(Number(day.dataset.calendarDay));});
   $('#calendarDayDetail .calendar-detail-close').onclick=()=>$('#calendarDayDetail').close(); $('#calendarDayDetail').addEventListener('click',event=>{if(event.target===$('#calendarDayDetail'))$('#calendarDayDetail').close();});
   $('#collectionDetail .cat-detail-close').onclick=()=>$('#collectionDetail').close();$('#collectionDetail').addEventListener('click',event=>{if(event.target===$('#collectionDetail'))$('#collectionDetail').close();});
   if(document.readyState==='complete')void setupPwaRegistration();else window.addEventListener('load',setupPwaRegistration,{once:true});
   document.querySelector('.app-version').textContent = `アプリバージョン：${RELEASE_VERSION}`;
-  const welcomeCoinGranted=window.ChokinCoins.grantWelcome();load(); window.ChokinGoalHistory.setup({navigate}); window.ChokinSavingsGoal.setup({getEntries:()=>state.entries,getSettings:()=>state.settings,navigate}); window.ChokinBadges.setup({getEntries:()=>state.entries,getSettings:()=>state.settings,navigate}); window.ChokinRestorePreview.setup({normalizeMainData:normalizeMainBackupData,inspectCatLife:inspectCatLifeBackup,applyCandidate:applyRestoreCandidate,onRestored:finishRestore}); setupQuickSettings(); setupEffectPreview(); setupCatGallery(); setupCollectionSettings(); setupCoinSettings(); setupPwaSupport(); setupCatLifeActivation(); setupCatLifeViewer(); setupFinancialActivation(); setupGoalProgressionActivation(); window.ChokinDailyNotes.setup({renderCoins,renderCalendar,reopenCalendarDay:key=>{const [year,month,day]=key.split('-').map(Number);calendarYear=year;calendarMonth=month-1;openCalendarDay(day);}}); render();scheduleCoinDayRefresh();const onboardingReady=window.ChokinOnboarding?.init?.()||Promise.resolve(false);Promise.resolve(onboardingReady).finally(()=>{void inspectCatLifeActivation();void processGoalProgression().finally(()=>processDailyCatLifeEvent());if(welcomeCoinGranted)setTimeout(showWelcomeCoin,300);});window.ChokinBadges.evaluate();
+  const welcomeCoinGranted=window.ChokinCoins.grantWelcome();load(); window.ChokinGoalHistory.setup({navigate}); window.ChokinSavingsGoal.setup({getEntries:()=>state.entries,getSettings:()=>state.settings,navigate}); window.ChokinBadges.setup({getEntries:()=>state.entries,getSettings:()=>state.settings,navigate}); window.ChokinRestorePreview.setup({normalizeMainData:normalizeMainBackupData,inspectCatLife:inspectCatLifeBackup,captureBaseline:captureRestoreBaseline,applyCandidate:applyRestoreCandidate,onRestored:finishRestore}); setupQuickSettings(); setupEffectPreview(); setupCatGallery(); setupCollectionSettings(); setupCoinSettings(); setupPwaSupport(); setupCatLifeActivation(); setupCatLifeViewer(); setupFinancialActivation(); setupGoalProgressionActivation(); window.ChokinDailyNotes.setup({renderCoins,renderCalendar,reopenCalendarDay:key=>{const [year,month,day]=key.split('-').map(Number);calendarYear=year;calendarMonth=month-1;openCalendarDay(day);}}); render();scheduleCoinDayRefresh();const onboardingReady=window.ChokinOnboarding?.init?.()||Promise.resolve(false);Promise.resolve(onboardingReady).finally(()=>{void inspectCatLifeActivation();void processGoalProgression().finally(()=>processDailyCatLifeEvent());if(welcomeCoinGranted)setTimeout(showWelcomeCoin,300);});window.ChokinBadges.evaluate();
 })();
