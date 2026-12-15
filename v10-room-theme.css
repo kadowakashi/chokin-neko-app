@@ -470,3 +470,157 @@ menu button{background:#eaded6;color:#55473f}.danger{background:#b84d5b!importan
 @media(prefers-reduced-motion:reduce){
   body{background-attachment:scroll}
 }
+
+/* ULTRA SAVE only. Keep the r24 action and preview return path. */
+#celebration.dragon-save{
+  --reward-inset:calc(16px + env(safe-area-inset-bottom,0px));
+  --reward-bottom:calc(var(--reward-inset) + 64px);
+  height:100dvh;
+}
+#celebration.dragon-save #closeEvent{
+  animation:none;opacity:1;visibility:visible;
+  height:52px;bottom:var(--reward-inset);
+}
+#celebration.dragon-save :is(.scene-curtain,.scene-particles),
+#celebration.dragon-save :is(.cinema-stage,.event-card)::before,
+#celebration.dragon-save .cinema-stage::after{display:none}
+#celebration.dragon-save .daily-coin-award{
+  top:auto;
+  bottom:var(--reward-bottom);
+  left:0;right:0;margin-inline:auto;width:max-content;
+  display:flex;align-items:center;gap:10px;
+  padding:6px 14px;border-radius:24px;
+  background:#382539f5;
+  line-height:1.25;
+}
+#celebration.dragon-save .daily-coin-award b{
+  font-size:clamp(14px,4vw,16px);color:#fffaf3;text-shadow:none;
+}
+#celebration.dragon-save .daily-coin-award strong{
+  display:flex;align-items:center;gap:3px;
+  font-size:22px;color:#ffe497;text-shadow:none;
+}
+@keyframes dragonWelcome{
+  from{opacity:0;transform:translateY(7px) scale(.9)}
+  to{opacity:1;transform:none}
+}
+#celebration.dragon-save .cinema-stage{background:#110911}
+#celebration.dragon-save :is(.scene-atmosphere,.scene-vignette,.save-cheer-layer),
+#celebration.dragon-save .scene-visual::before,
+#celebration.dragon-save .scene-visual::after{display:none!important}
+#celebration.dragon-save .scene-kicker{
+  animation:none;opacity:1;color:#ffe398!important;letter-spacing:.17em;
+  text-shadow:0 2px 2px #140301,0 0 9px #f9530a;
+}
+#celebration.dragon-save #eventAmount{
+  --dragon-size:min(26vw,15dvh,121px);
+  font-size:var(--dragon-size);line-height:1;height:1em;
+  top:min(66%,calc(100% - var(--reward-inset,28px) - 85px - 1em));
+  transform-origin:center;opacity:0;transform:none;animation:none;
+  overflow:visible;text-shadow:none;background:none;
+  filter:drop-shadow(0 3px 0 #711500) drop-shadow(0 1px 0 #fff890) drop-shadow(0 3px 4px #210100);
+}
+#celebration.dragon-save:has(.daily-coin-award) #eventAmount{
+  top:min(64%,calc(100% - var(--reward-bottom) - 72px - 1em));
+}
+#celebration.dragon-save #eventAmount>span{
+  font-family:"Arial Black","Arial",sans-serif;font-weight:1000;line-height:1.06;
+  background:linear-gradient(#fff9ad 10%,#fffdea 26%,#ffcd26 43%,#ee7700 50%,#fff359 64%,#fff8b9 76%,#ff9e0f 89%);
+  color:#ffd75c;-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;
+  -webkit-text-stroke:.073em #530b00;paint-order:stroke fill;
+  filter:drop-shadow(0 -2px 0 #fff8be) drop-shadow(2px 1px 0 #ffba24) drop-shadow(-2px 1px 0 #ffba24);
+}
+#celebration.dragon-save #eventAmount .amount-digits{letter-spacing:-.035em;transform:skewX(-7deg)}
+#celebration.dragon-save #eventAmount :is(.amount-plus,.amount-yen){font-size:.61em;margin:0 .09em}
+#celebration.dragon-save .daily-coin-award{opacity:0;animation:none}
+#celebration.dragon-save:is(.dragon-hit,.dragon-fallback) #eventAmount{
+  animation:dragonImpact .56s cubic-bezier(.16,.72,.23,1) both;
+}
+#celebration.dragon-save:is(.dragon-hit,.dragon-fallback) .daily-coin-award{
+  animation:dragonWelcome .3s .52s ease-out both;
+}
+@keyframes dragonImpact{
+  0%{opacity:0;transform:scale(1.44) rotate(-7deg)}
+  33%{opacity:1;transform:scale(.9,1.04)}
+  62%{opacity:1;transform:scale(1.045,.99)}
+  100%{opacity:1;transform:none}
+}
+#quickUndo:not([hidden]){
+  z-index:calc(var(--z-bottom-nav) + 1);
+  padding:8px 10px 8px 14px;
+  gap:8px;
+}
+#quickUndoText{
+  position:absolute;width:1px;height:1px;overflow:hidden;
+  clip-path:inset(50%);white-space:nowrap;
+}
+#receiptCopy{overflow-wrap:anywhere;font-size:14px;font-weight:700}
+#undoQuick{min-height:44px}
+#undoQuick[hidden]{display:none}
+
+/* Only confirmed savings have an undo action in the event card. */
+.celebration.save.four-stage:has(#undoQuick){
+  --reward-inset:calc(16px + env(safe-area-inset-bottom,0px));
+  --reward-bottom:calc(var(--reward-inset) + 64px);
+  --action-edge:max(16px,env(safe-area-inset-left,0px),env(safe-area-inset-right,0px));
+  --undo-width:max(5.75rem,calc((100% - 2 * var(--action-edge) - 8px) / 4));
+  height:100dvh;
+}
+.celebration.save.four-stage:has(#undoQuick) :is(#closeEvent,#undoQuick){
+  bottom:var(--reward-inset);
+  height:52px;
+  padding:0 4px;
+  white-space:nowrap;
+}
+.celebration.save.four-stage:has(#undoQuick) #closeEvent{
+  left:var(--action-edge);
+  right:calc(var(--action-edge) + var(--undo-width) + 8px);
+  width:auto;
+  animation-name:saveHomeIn;
+  animation-fill-mode:both;
+}
+@keyframes saveHomeIn{
+  from{visibility:hidden;opacity:0}
+  to{visibility:visible;opacity:1}
+}
+.celebration.save.four-stage #undoQuick{
+  left:auto;right:var(--action-edge);
+  width:var(--undo-width);
+  background:#fff6ea;color:#543637;border-color:#d8b6a2;
+  animation:none;opacity:1;
+}
+.celebration.save.four-stage #undoQuick[aria-disabled="true"]{
+  opacity:.65;
+}
+.celebration.save.four-stage:has(#undoQuick) .event-card button:focus-visible{
+  outline:3px solid white;outline-offset:2px;
+}
+
+/* Match the two action buttons; skip stays available throughout the scene. */
+.celebration.save.four-stage.has-save-undo #undoQuick{
+  animation:saveHomeIn .4s 3.25s ease-out both;
+}
+#celebration.dragon-save.has-save-undo :is(#closeEvent,#undoQuick){
+  animation:none;opacity:0;visibility:hidden;
+}
+#celebration.dragon-save.has-save-undo:is(.dragon-hit,.dragon-fallback) :is(#closeEvent,#undoQuick){
+  animation:saveHomeIn .25s .18s both;
+}
+#celebration.dragon-save .dragon-poster{
+  position:absolute;z-index:2;left:50%;top:40%;display:block;
+  width:min(78vw,44dvh,410px);height:auto;aspect-ratio:1;
+  transform:translate(-50%,-50%) scale(.94);
+  filter:drop-shadow(0 0 22px #fd5928a0);pointer-events:none;
+}
+#celebration.dragon-save.dragon-canvas-ready .dragon-poster{visibility:hidden}
+#celebration.dragon-save.dragon-fallback .dragon-poster{
+  visibility:visible;animation:dragonCompatRise 1.35s cubic-bezier(.22,.56,.3,1) both;
+}
+#celebration.dragon-save.dragon-fallback .cinema-stage{
+  background:radial-gradient(ellipse at 50% 44%,#6d241e 0,#2c0d20 35%,#100811 72%);
+}
+@keyframes dragonCompatRise{
+  0%{opacity:.8;transform:translate(-50%,-46%) scale(.86)}
+  55%{opacity:1;transform:translate(-50%,-52%) scale(1.02)}
+  100%{opacity:1;transform:translate(-50%,-50%) scale(.96)}
+}

@@ -30,7 +30,7 @@
     {key:'fever',min:1000,max:Infinity,label:'FEVER SAVE!',level:5,minCats:3,maxCats:3}
   ]);
   const defaults = {version: 1, entries: [], settings: {sound: true, vibration: true, effects: true}, futureSettings: {}, quickAmounts: DEFAULT_QUICK_AMOUNTS};
-  let state; let quickAmountsShown; let formMode = 'save'; let deletingEntry = null; let revengeAmount = 0; let quickLocked = false; let gachaLocked = false; let pendingQuickEntry = null; let undoTimer = null; let amountAnimationToken = 0; let previewActive = false; let capsuleGachaSession = null; let celebrationReturnFocus = null; let collectionFilter = 'all'; const calendarNow = new Date(); let calendarYear = calendarNow.getFullYear(); let calendarMonth = calendarNow.getMonth();
+  let state; let quickAmountsShown; let formMode = 'save'; let deletingEntry = null; let revengeAmount = 0; let quickLocked = false; let gachaLocked = false; let pendingSave = null; let undoTimer = null, undoBusy = false; let amountAnimationToken = 0; let previewActive = false; let capsuleGachaSession = null; let celebrationReturnFocus = null; let collectionFilter = 'all'; const calendarNow = new Date(); let calendarYear = calendarNow.getFullYear(); let calendarMonth = calendarNow.getMonth();
   let catLifeRuntimePromise = null;
   let catLifeViewModulePromise = null;
   let catLifeEventsRuntimePromise = null;
@@ -595,17 +595,84 @@
     setTimeout(()=>{renderCoins();scheduleCoinDayRefresh();},Math.max(1000,next.getTime()-now.getTime()+1000));
   }
   function showWelcomeCoin(){const toast=document.createElement('div');toast.className='coin-welcome-toast';toast.innerHTML=`<b>ウェルカムねこコイン</b><strong>${coinIcon()} ＋1</strong>`;document.body.append(toast);setTimeout(()=>toast.remove(),3600);}
-  function showQuickUndo(entry) {
-    const toast = $('#quickUndo'); if (pendingQuickEntry?.id !== entry.id) return;
-    clearTimeout(undoTimer); $('#quickUndoText').textContent = `${yen(entry.amount)}を貯金しました`;
-    toast.hidden = false; undoTimer = setTimeout(() => { toast.hidden = true; pendingQuickEntry = null; }, 5000);
+  function announceReceipt(message) {
+    $('#quickUndoText').textContent = message;
+    $('#receiptCopy').textContent = message;
+  }
+  function clearReceipt() {
+    clearTimeout(undoTimer);
+    pendingSave = null;
+    if (document.activeElement === $('#undoQuick')) $('.bottom-nav .action-save').focus({preventScroll:true});
+    $('#quickUndo').hidden = true;
+    announceReceipt('');
+  }
+  function expireReceipt(ms = 5000) {
+    clearTimeout(undoTimer);
+    undoTimer = setTimeout(() => {
+      if (document.hidden || document.querySelector('dialog[open]') || document.querySelector('#goalAchievement:not([hidden])') || undoBusy || document.activeElement === $('#undoQuick')) {
+        expireReceipt(ms);
+      } else clearReceipt();
+    }, ms);
+  }
+  function showReceipt(entry) {
+    clearReceipt();
+    pendingSave = entry;
+    $('#undoQuick').hidden = false;
+    announceReceipt(entry.amount.toLocaleString('ja-JP') + '円を記録しました');
+    $('#totalSave').textContent = yen(state.entries.filter(x=>x.type==='save').reduce((sum,x)=>sum+x.amount,0));
+    window.ChokinBadges.evaluate({queue:false});
+  }
+  async function undoSave() {
+    const expected = pendingSave;
+    if (!expected || undoBusy || (quickLocked && !$('#celebration').classList.contains('show'))) return;
+    undoBusy = true;
+    $('#undoQuick').setAttribute('aria-disabled','true');
+    let changed;
+    try {
+      changed = await persistMainIntent({type:'delete',expected});
+    } catch(error) {
+      reportMainSaveFailure(error,'貯金を取り消せませんでした');
+      if (!quickLocked) expireReceipt();
+      return;
+    } finally {
+      undoBusy = false;
+      $('#undoQuick').removeAttribute('aria-disabled');
+    }
+    clearReceipt();
+    if ($('#celebration').classList.contains('show')) closeEvent();
+    else { render(); if(changed) window.ChokinBadges.evaluate(); }
+    announceReceipt(changed ? '貯金を取り消しました' : 'この記録はすでにありません');
+    $('#undoQuick').hidden = true;
+    $('#quickUndo').hidden = false;
+    expireReceipt(2400);
+  }
+  async function recordEntry(entry, failure) {
+    clearReceipt();
+    let committed;
+    try { committed = await persistMainIntent({type:'add',entry}); }
+    catch(error) {
+      quickLocked=false;
+      renderQuickButtons();
+      reportMainSaveFailure(error,failure);
+      return;
+    }
+    if (!committed) { quickLocked=false; render(); return; }
+    const dailyCoinAwarded = entry.type==='save' && window.ChokinCoins.awardDaily();
+    if (entry.type==='save') showReceipt(entry);
+    enhancedCelebrate(entry,null,false,null,{dailyCoinAwarded});
+    if (entry.type==='save') {
+      $('#celebration').classList.add('has-save-undo');
+      $('#celebration').setAttribute('aria-live','off');
+      // Reuse the same action and saved entry during and after the animation.
+      $('#closeEvent').after($('#undoQuick'));
+      $('#skipEvent').focus({preventScroll:true});
+    }
   }
   async function quickSave(amount) {
-    if (quickLocked || !Number.isInteger(amount) || amount <= 0) return;
+    if (quickLocked || undoBusy || !Number.isInteger(amount) || amount <= 0) return;
     quickLocked = true; renderQuickButtons();
     const entry = {id:crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`, type:'save', amount, category:null, memo:'', createdAt:new Date().toISOString(), quick:true};
-    try{if(!await persistMainIntent({type:'add',entry})){quickLocked=false;render();return;}pendingQuickEntry=entry;const dailyCoinAwarded=window.ChokinCoins.awardDaily();enhancedCelebrate(entry,null,false,null,{dailyCoinAwarded});}
-    catch(error){quickLocked=false;renderQuickButtons();reportMainSaveFailure(error,'貯金を保存できませんでした');}
+    await recordEntry(entry,'貯金を保存できませんでした');
   }
   function renderList(el, entries) {
     el.innerHTML = entries.length ? entries.map(x => `<article class="record"><div><b>${x.type==='save'?'貯金':categoryNames[x.category]}</b> <span class="tag">${x.type==='save'?'未来へ':x.category==='regret'?'記録済み':categoryNames[x.category]}</span><small>${new Date(x.createdAt).toLocaleString('ja-JP',{dateStyle:'short',timeStyle:'short'})}${x.memo ? `　${escapeHtml(x.memo)}` : ''}</small></div><div><b>${yen(x.amount)}</b>${el.id==='historyList'?` <button class="delete" aria-label="削除" data-delete="${x.id}">×</button>`:''}</div></article>`).join('') : '<p class="sub">まだ記録はありません。最初のイベントを起こしましょう。</p>';
@@ -717,11 +784,79 @@
     const slots=['left-top','right-top','left-bottom','right-bottom'];
     return selected.map((cat,index)=>`<span class="save-cheer-cat cheer-${index+1}" data-slot="${slots[index]}" data-cat-id="${cat.id}" data-rarity="${cat.rarity}" style="--cat-accent:${cat.accentColor};--cat-theme:${cat.themeColor}">${pawFallback('save-cheer-fallback')}<img src="./${cat.imagePath}" alt="" onerror="this.hidden=true"></span>`).join('');
   }
+  // Visual-only branch. Both entry paths have already committed before reaching here.
+  let dragonScene;
+  function showDragon(box, amount, label, preview, options) {
+    dragonScene?.abort();
+    const session = dragonScene = new AbortController();
+    const {signal} = session;
+    previewActive = preview;
+    amountAnimationToken++;
+    window.ChokinCanvasFX?.stop(true);
+    window.ChokinAssets?.clear($('#sceneVisual'));
+    box.className = 'celebration show four-stage save save-spectacle save-tier-ultra dragon-save' + (preview ? ' preview-mode' : '');
+    $('#sceneVisual').innerHTML = options.dailyCoinAwarded
+      ? `<div class="daily-coin-award"><b>本日のねこコイン獲得！</b><strong>${coinIcon()} ＋1</strong></div>` : '';
+    $('#eventType').textContent = label;
+    $('#eventMessage').textContent = $('#eventNote').textContent = '';
+    $('#revenge').hidden = true;
+    const target = $('#eventAmount');
+    target.className = '';
+    target.innerHTML = '<span class="amount-plus">＋</span><span class="amount-digits"></span><span class="amount-yen">円</span>';
+    target.querySelector('.amount-digits').textContent = String(amount);
+    const poster = document.createElement('img');
+    poster.className = 'dragon-poster';
+    poster.alt = '';
+    poster.setAttribute('aria-hidden','true');
+    poster.addEventListener('error',()=>{poster.src='./assets/cats-transparent/cat_dragon.png';},{once:true});
+    poster.src='./assets/scenes/ultra-dragon.webp';
+    $('#sceneVisual').prepend(poster);
+    box.setAttribute('aria-hidden','false');
+    $('#skipEvent').focus({preventScroll:true});
+
+    let audio;
+    const vibrate = !options.silentStart && state.settings.vibration && !!navigator.vibrate;
+    function stopSound(){
+      if(audio){audio.close().catch(()=>{});audio=null;}
+    }
+    function fallback(){
+      if(signal.aborted)return;
+      session.abort();
+      box.classList.remove('dragon-canvas-ready');
+      box.classList.add('dragon-fallback');
+      // CSS alone completes this version if decoding, Canvas, or RAF failed.
+    }
+    function loadDragon(){
+      return import('./ultra-dragon-ios.js?v=2');
+    }
+    // A missing scene must never hide the recorded amount or trap the user.
+    const timer = setTimeout(fallback, 1600);
+    signal.addEventListener('abort',()=>{
+      clearTimeout(timer);
+      stopSound();
+      if(vibrate)navigator.vibrate(0);
+    },{once:true});
+    if(!options.silentStart && state.settings.sound && window.AudioContext){
+      try{audio = new AudioContext();}catch{/* Audio is optional. */}
+    }
+    loadDragon().then(async scene=>{
+      if(signal.aborted)return;
+      await scene.prepare();
+      if(signal.aborted)return;
+      clearTimeout(timer);
+      scene.play($('#fxCanvas'),signal,audio,stopSound,fallback,()=>box.classList.add('dragon-canvas-ready'));
+      if(vibrate)navigator.vibrate([30,880,45,625,60,550,80,590,155]);
+    }).catch(fallback);
+  }
   function enhancedCelebrate(entry, forcedShow = null, preview = false, forcedRarity = null, options={}) {
     const box = $('#celebration'), isGacha=entry.type==='gacha', type = entry.type === 'save'||isGacha ? 'save' : entry.category;
     if(!box.contains(document.activeElement)&&document.activeElement!==document.body)celebrationReturnFocus=document.activeElement;
     const reduced = !state.settings.effects || matchMedia('(prefers-reduced-motion: reduce)').matches;
     const power = entry.amount >= 10000 ? 'legendary' : entry.amount >= 5000 ? 'large' : entry.amount < 1000 ? 'small' : 'medium', saveRank=saveRankFor(Math.max(1,entry.amount));
+    if(entry.type==='save' && saveRank.key==='ultra' && !reduced && (!preview || forcedShow==='normal')){
+      showDragon(box,entry.amount,saveRank.label,preview,options);
+      return;
+    }
     const expenseShows = {
       regret: [{name:'regret'},{name:'regret shock'}],
       necessary: [{name:'necessary'},{name:'necessary calm'}],
@@ -807,7 +942,39 @@
     }catch(error){console.error('ねこガチャを開始できませんでした。',error);if(committed&&result)showGachaFallback(plan,result);else{syncGachaStores();gachaLocked=false;render();alert(gachaStorageMessage);}}
   }
   window.ChokinCatLifeBridge=Object.freeze({enabled:CAT_LIFE_ENABLED,eventsEnabled:CAT_LIFE_EVENTS_ENABLED,ensureLoaded:loadCatLifeRuntime,activateLegacy:activateOwnedLegacyCatLife});
-  function closeEvent() { const wasPreview = previewActive, quickEntry = !wasPreview && pendingQuickEntry && state.entries.find(entry => entry.id === pendingQuickEntry.id), box=$('#celebration'); capsuleGachaSession?.cleanup(); capsuleGachaSession=null; previewActive = false; amountAnimationToken++; window.ChokinCanvasFX?.stop(true); window.ChokinAssets?.clear($('#sceneVisual')); if(box.contains(document.activeElement)){const target=celebrationReturnFocus?.isConnected?celebrationReturnFocus:document.querySelector(wasPreview?'#settings [data-nav="home"]':'[data-nav="home"]');target?.focus({preventScroll:true});if(box.contains(document.activeElement))document.activeElement.blur();} box.className='celebration'; box.setAttribute('aria-hidden','true'); $('#sceneVisual').innerHTML=''; $('#saveCheer').innerHTML=''; $('#saveCheer').className='save-cheer-layer'; $('#particles').innerHTML=''; $('#closeEvent').textContent='ホームへ'; quickLocked = false; gachaLocked=false; navigate(wasPreview ? 'settings' : 'home'); render(); celebrationReturnFocus=null; window.ChokinBadges.evaluate(); if (quickEntry) showQuickUndo(quickEntry); }
+  function closeEvent() {
+    const wasPreview = previewActive, box = $('#celebration');
+    const saved = box.contains($('#undoQuick'));
+    dragonScene?.abort();
+    dragonScene=undefined;
+    capsuleGachaSession?.cleanup(); capsuleGachaSession=null; previewActive=false; amountAnimationToken++;
+    window.ChokinCanvasFX?.stop(true);
+    window.ChokinAssets?.clear($('#sceneVisual'));
+    if (saved) {
+      $('#quickUndo').append($('#undoQuick'));
+      $('#quickUndo').hidden = !pendingSave;
+    }
+    if (box.contains(document.activeElement)) {
+      const target = saved ? $('.bottom-nav .action-save') : celebrationReturnFocus?.isConnected ? celebrationReturnFocus : document.querySelector(wasPreview?'#settings [data-nav="home"]':'[data-nav="home"]');
+      target?.focus({preventScroll:true});
+      if (box.contains(document.activeElement)) document.activeElement.blur();
+    }
+    box.className='celebration';
+    box.setAttribute('aria-hidden','true');
+    if (saved) box.setAttribute('aria-live','assertive');
+    $('#sceneVisual').innerHTML=''; $('#saveCheer').innerHTML=''; $('#saveCheer').className='save-cheer-layer';
+    $('#particles').innerHTML=''; $('#closeEvent').textContent='ホームへ';
+    quickLocked=false; gachaLocked=false;
+    navigate(wasPreview ? 'settings' : 'home');
+    render();
+    if (saved && !document.querySelector('dialog[open],#goalAchievement:not([hidden])')) {
+      const quick = pendingSave?.quick && document.querySelector('#quickButtons [data-quick="'+pendingSave.amount+'"]');
+      (quick || $('.bottom-nav .action-save')).focus({preventScroll:true});
+    }
+    celebrationReturnFocus=null;
+    window.ChokinBadges.evaluate();
+    if (pendingSave) expireReceipt();
+  }
   function setupQuickSettings() {
     const host = $('#settings'); if (!host || $('#quickSettings')) return;
     const section = document.createElement('section'); section.id = 'quickSettings'; section.className = 'quick-settings';
@@ -840,12 +1007,12 @@
   function setupPwaSupport(){const host=$('#settings'),tools=host?.querySelector('.data-tools');if(!tools||$('#pwaDiagnostics'))return;const install=document.createElement('button');install.className='data-button';install.textContent='スマホのホーム画面に追加';tools.append(install);const diagnostic=document.createElement('button');diagnostic.id='pwaDiagnostics';diagnostic.className='data-button';diagnostic.textContent='PWA・公開診断';tools.append(diagnostic);const dialog=document.createElement('dialog');dialog.className='cat-diagnostics-dialog';dialog.innerHTML='<button class="cat-detail-close" aria-label="閉じる">×</button><div id="pwaDiagnosticsBody"></div>';document.body.append(dialog);const close=()=>dialog.close();dialog.querySelector('.cat-detail-close').onclick=close;dialog.addEventListener('click',event=>{if(event.target===dialog)close();});install.onclick=()=>{$('#pwaDiagnosticsBody').innerHTML='<h3>スマホのホーム画面に追加</h3><p><b>Android</b><br>Chromeのメニュー → ホーム画面に追加 → インストール</p><p><b>iPhone</b><br>Safariで開く → 共有 → ホーム画面に追加</p><small>OSやブラウザにより表示名が異なる場合があります。</small>';dialog.showModal();};diagnostic.onclick=async()=>{let registration=null;try{registration=await navigator.serviceWorker?.getRegistration();}catch{}const images=[...document.querySelectorAll('#catGallery img')],loaded=images.filter(image=>image.complete&&image.naturalWidth>0).length,manifest=document.querySelector('link[rel="manifest"]');$('#pwaDiagnosticsBody').innerHTML=`<h3>PWA・公開診断</h3><p>現在のURL：${escapeHtml(location.href)}<br>HTTPS：${location.protocol==='https:'?'はい':'いいえ'}<br>localhost：${['localhost','127.0.0.1'].includes(location.hostname)?'はい':'いいえ'}<br>Service Worker対応：${'serviceWorker' in navigator?'はい':'いいえ'}<br>登録状態：${registration?.active?.state||registration?.waiting?.state||registration?.installing?.state||'未登録'}<br>制御状態：${navigator.serviceWorker?.controller?'制御中':'未制御'}<br>Manifest URL：${escapeHtml(manifest?new URL(manifest.href,document.baseURI).href:'なし')}<br>standalone：${matchMedia('(display-mode: standalone)').matches?'はい':'いいえ'}<br>通信状態：${navigator.onLine?'オンライン':'オフライン'}<br>猫画像：${loaded} / ${images.length}<br>アプリ：${escapeHtml(RELEASE_VERSION)}</p><strong>診断ではデータを変更していません</strong>`;dialog.showModal();};}
   function showUpdate(registration){if($('#pwaUpdate'))return;const notice=document.createElement('div');notice.id='pwaUpdate';notice.className='pwa-update';notice.innerHTML='<span>新しいバージョンがあります</span><button>更新する</button>';notice.hidden=$('#onboardingDialog')?.open===true||$('#dailyNoteDialog')?.open===true||$('#dailyNoteDeleteDialog')?.open===true;document.body.append(notice);notice.querySelector('button').onclick=()=>{window.__pwaRefreshing=true;registration.waiting?.postMessage({type:'SKIP_WAITING'});};}
   async function setupPwaRegistration(){if(!('serviceWorker' in navigator))return;try{const registration=await navigator.serviceWorker.register('./service-worker.js',{scope:'./'});if(registration.waiting)showUpdate(registration);registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)showUpdate(registration);});});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(window.__pwaRefreshing)location.reload();});}catch(error){console.warn('Service Workerを登録できませんでした。',error);}}
-  $('#entryForm').addEventListener('submit',async e=>{e.preventDefault();if(quickLocked)return;const amount=Math.floor(Number($('#amount').value));if(!Number.isFinite(amount)||amount<=0){$('#amount').setCustomValidity('1円以上の金額を入力してください。');$('#amount').reportValidity();return;}$('#amount').setCustomValidity('');quickLocked=true;const entry={id:crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`,type:formMode,amount,category:formMode==='spend'?$('#category').value:null,memo:$('#memo').value.trim(),createdAt:new Date().toISOString()};try{if(!await persistMainIntent({type:'add',entry})){quickLocked=false;render();return;}const dailyCoinAwarded=entry.type==='save'&&window.ChokinCoins.awardDaily();enhancedCelebrate(entry,null,false,null,{dailyCoinAwarded});}catch(error){quickLocked=false;renderQuickButtons();reportMainSaveFailure(error,'記録を保存できませんでした');}});
+  $('#entryForm').addEventListener('submit',async e=>{e.preventDefault();if(quickLocked||undoBusy)return;const amount=Math.floor(Number($('#amount').value));if(!Number.isFinite(amount)||amount<=0){$('#amount').setCustomValidity('1円以上の金額を入力してください。');$('#amount').reportValidity();return;}$('#amount').setCustomValidity('');quickLocked=true;const entry={id:crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`,type:formMode,amount,category:formMode==='spend'?$('#category').value:null,memo:$('#memo').value.trim(),createdAt:new Date().toISOString()};await recordEntry(entry,'記録を保存できませんでした');});
   document.addEventListener('click', e=>{ const nav=e.target.closest('[data-nav]'); if(nav) navigate(nav.dataset.nav); const open=e.target.closest('[data-open]'); if(open) openForm(open.dataset.open); const quick=e.target.closest('[data-quick]'); if(quick) quickSave(Number(quick.dataset.quick)); const del=e.target.closest('[data-delete]'); if(del){deletingEntry=state.entries.find(entry=>entry.id===del.dataset.delete); if(deletingEntry)$('#deleteDialog').showModal();} const filter=e.target.closest('[data-collection-filter]');if(filter){collectionFilter=filter.dataset.collectionFilter;renderCollection();}const collectionCat=e.target.closest('[data-collection-cat]');if(collectionCat)openCollectionDetail(collectionCat.dataset.collectionCat);if(e.target.matches('[data-tip]')){const t=$('#tip');t.textContent=e.target.dataset.tip;t.style.display='block';setTimeout(()=>t.style.display='none',3500);} });
   $('#closeEvent').onclick=closeEvent; $('#skipEvent').onclick=()=>capsuleGachaSession?capsuleGachaSession.skip():closeEvent(); $('#revenge').onclick=()=>{ closeEvent(); openForm('save', revengeAmount); };
   $('#catGacha').onclick=startCatGacha;
   $('#confirmDelete').onclick=async()=>{if(!deletingEntry)return;try{const changed=await persistMainIntent({type:'delete',expected:deletingEntry});render();if(changed)window.ChokinBadges.evaluate();}catch(error){reportMainSaveFailure(error,'記録を削除できませんでした');}};
-  $('#undoQuick').onclick=async()=>{const expected=pendingQuickEntry;if(!expected)return;try{const changed=await persistMainIntent({type:'delete',expected});if(pendingQuickEntry===expected){pendingQuickEntry=null;clearTimeout(undoTimer);$('#quickUndo').hidden=true;}render();if(changed)window.ChokinBadges.evaluate();}catch(error){reportMainSaveFailure(error,'クイック貯金を取り消せませんでした');}};
+  $('#undoQuick').onclick=undoSave;
   ['sound','vibration','effects'].forEach(k=> $(`#${k}`).addEventListener('change',async e=>{const value=e.target.checked;try{const changed=await persistMainIntent({type:'setting',key:k,value,expected:!value});e.target.checked=state.settings[k];if(changed&&k==='effects'){window.ChokinSavingsGoal.renderHome();if($('#goal')?.classList.contains('active'))window.ChokinSavingsGoal.renderDetail();}}catch(error){e.target.checked=state.settings[k];reportMainSaveFailure(error,'設定を保存できませんでした');}}));
   $('#exportBackup').onclick = exportBackup;
   $('#clearEntries').onclick = async () => { const expected=state.entries; if (!confirm('すべての貯金・出費記録を削除しますか？')) return; if (!confirm('この操作は元に戻せません。本当に削除しますか？')) return; try{const changed=await persistMainIntent({type:'clear',expected});render();if(changed){window.ChokinBadges.evaluate();alert('すべての記録を削除しました。');}}catch(error){reportMainSaveFailure(error,'記録を削除できませんでした');} };
