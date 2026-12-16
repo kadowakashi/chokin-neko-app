@@ -624,3 +624,58 @@ menu button{background:#eaded6;color:#55473f}.danger{background:#b84d5b!importan
   55%{opacity:1;transform:translate(-50%,-52%) scale(1.02)}
   100%{opacity:1;transform:translate(-50%,-50%) scale(.96)}
 }
+
+/* Keep final actions, including the preview exit, out of the opening frames. */
+#celebration.dragon-save:not(.dragon-hit,.dragon-fallback) :is(#closeEvent,#undoQuick){
+  display:none;
+}
+
+/* ULTRA finale: one gold burst, localized behind the amount, never a strobe. */
+@media (prefers-reduced-motion:no-preference){
+  #celebration.dragon-save:is(.dragon-hit,.dragon-fallback) #eventAmount{
+    isolation:isolate;
+    filter:drop-shadow(0 3px 0 #711500) drop-shadow(0 1px 0 #fff890) drop-shadow(0 0 12px #ff940080);
+  }
+  #celebration.dragon-save:is(.dragon-hit,.dragon-fallback) #eventAmount::before,
+  #celebration.dragon-save:is(.dragon-hit,.dragon-fallback) #eventAmount::after{
+    content:"";position:absolute;z-index:-1;pointer-events:none;
+    inset:-30% -7%;border-radius:50%;
+    background:radial-gradient(ellipse closest-side,#fff2a5b0 0%,#ffad2682 42%,#ff650027 73%,transparent 100%);
+    animation:dragonGoldBloom .85s cubic-bezier(.16,.7,.24,1) both;
+  }
+  #celebration.dragon-save:is(.dragon-hit,.dragon-fallback) #eventAmount::after{
+    inset:-38% -8%;
+    background:repeating-conic-gradient(from 9deg at center,transparent 0deg 15deg,#ffd47e85 17deg 19deg,transparent 22deg 34deg);
+    mask-image:radial-gradient(ellipse closest-side,transparent 23%,#000 43%,#000 60%,transparent 100%);
+    animation:dragonGoldRays .8s ease-out both;
+  }
+}
+@keyframes dragonGoldBloom{
+  from{opacity:0;transform:scale(.72,.65)}
+  25%{opacity:1}
+  to{opacity:.46;transform:scale(1.02)}
+}
+@keyframes dragonGoldRays{
+  from{opacity:0;transform:scale(.6,.5)}
+  32%{opacity:.65}
+  to{opacity:0;transform:scale(1.07,1.02)}
+}
+
+/* One warm pulse above the scene, below the amount and controls. */
+@media (prefers-reduced-motion:no-preference){
+  #celebration.dragon-save:is(.dragon-hit,.dragon-fallback) .event-card{
+    z-index:25;
+  }
+  #celebration.dragon-save:is(.dragon-hit,.dragon-fallback)::after{
+    content:"";position:absolute;inset:0;z-index:24;pointer-events:none;
+    background:radial-gradient(ellipse at 50% 52%,#fff2b6 0%,#ffdc8b 50%,#ffc052 100%);
+    opacity:0;animation:dragonScreenPulse .82s linear 1 both;
+  }
+}
+@keyframes dragonScreenPulse{
+  0%{opacity:0}
+  11%{opacity:.74}
+  29%{opacity:.69}
+  62%{opacity:.25}
+  100%{opacity:0}
+}

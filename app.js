@@ -827,7 +827,7 @@
       // CSS alone completes this version if decoding, Canvas, or RAF failed.
     }
     function loadDragon(){
-      return import('./ultra-dragon-ios.js?v=2');
+      return import('./ultra-dragon-atlas.js?v=1');
     }
     // A missing scene must never hide the recorded amount or trap the user.
     const timer = setTimeout(fallback, 1600);
@@ -942,9 +942,12 @@
     }catch(error){console.error('ねこガチャを開始できませんでした。',error);if(committed&&result)showGachaFallback(plan,result);else{syncGachaStores();gachaLocked=false;render();alert(gachaStorageMessage);}}
   }
   window.ChokinCatLifeBridge=Object.freeze({enabled:CAT_LIFE_ENABLED,eventsEnabled:CAT_LIFE_EVENTS_ENABLED,ensureLoaded:loadCatLifeRuntime,activateLegacy:activateOwnedLegacyCatLife});
-  function closeEvent() {
+  function closeEvent({dismissSaveUndo = false} = {}) {
     const wasPreview = previewActive, box = $('#celebration');
     const saved = box.contains($('#undoQuick'));
+    const savedQuickAmount = pendingSave?.quick ? pendingSave.amount : null;
+    // Choosing Home ends this receipt; Skip still offers a chance to undo.
+    if (saved && dismissSaveUndo) clearReceipt();
     dragonScene?.abort();
     dragonScene=undefined;
     capsuleGachaSession?.cleanup(); capsuleGachaSession=null; previewActive=false; amountAnimationToken++;
@@ -968,7 +971,7 @@
     navigate(wasPreview ? 'settings' : 'home');
     render();
     if (saved && !document.querySelector('dialog[open],#goalAchievement:not([hidden])')) {
-      const quick = pendingSave?.quick && document.querySelector('#quickButtons [data-quick="'+pendingSave.amount+'"]');
+      const quick = savedQuickAmount && document.querySelector('#quickButtons [data-quick="'+savedQuickAmount+'"]');
       (quick || $('.bottom-nav .action-save')).focus({preventScroll:true});
     }
     celebrationReturnFocus=null;
@@ -1009,7 +1012,7 @@
   async function setupPwaRegistration(){if(!('serviceWorker' in navigator))return;try{const registration=await navigator.serviceWorker.register('./service-worker.js',{scope:'./'});if(registration.waiting)showUpdate(registration);registration.addEventListener('updatefound',()=>{const worker=registration.installing;worker?.addEventListener('statechange',()=>{if(worker.state==='installed'&&navigator.serviceWorker.controller)showUpdate(registration);});});navigator.serviceWorker.addEventListener('controllerchange',()=>{if(window.__pwaRefreshing)location.reload();});}catch(error){console.warn('Service Workerを登録できませんでした。',error);}}
   $('#entryForm').addEventListener('submit',async e=>{e.preventDefault();if(quickLocked||undoBusy)return;const amount=Math.floor(Number($('#amount').value));if(!Number.isFinite(amount)||amount<=0){$('#amount').setCustomValidity('1円以上の金額を入力してください。');$('#amount').reportValidity();return;}$('#amount').setCustomValidity('');quickLocked=true;const entry={id:crypto.randomUUID?.()||`${Date.now()}-${Math.random()}`,type:formMode,amount,category:formMode==='spend'?$('#category').value:null,memo:$('#memo').value.trim(),createdAt:new Date().toISOString()};await recordEntry(entry,'記録を保存できませんでした');});
   document.addEventListener('click', e=>{ const nav=e.target.closest('[data-nav]'); if(nav) navigate(nav.dataset.nav); const open=e.target.closest('[data-open]'); if(open) openForm(open.dataset.open); const quick=e.target.closest('[data-quick]'); if(quick) quickSave(Number(quick.dataset.quick)); const del=e.target.closest('[data-delete]'); if(del){deletingEntry=state.entries.find(entry=>entry.id===del.dataset.delete); if(deletingEntry)$('#deleteDialog').showModal();} const filter=e.target.closest('[data-collection-filter]');if(filter){collectionFilter=filter.dataset.collectionFilter;renderCollection();}const collectionCat=e.target.closest('[data-collection-cat]');if(collectionCat)openCollectionDetail(collectionCat.dataset.collectionCat);if(e.target.matches('[data-tip]')){const t=$('#tip');t.textContent=e.target.dataset.tip;t.style.display='block';setTimeout(()=>t.style.display='none',3500);} });
-  $('#closeEvent').onclick=closeEvent; $('#skipEvent').onclick=()=>capsuleGachaSession?capsuleGachaSession.skip():closeEvent(); $('#revenge').onclick=()=>{ closeEvent(); openForm('save', revengeAmount); };
+  $('#closeEvent').onclick=()=>closeEvent({dismissSaveUndo:true}); $('#skipEvent').onclick=()=>capsuleGachaSession?capsuleGachaSession.skip():closeEvent(); $('#revenge').onclick=()=>{ closeEvent(); openForm('save', revengeAmount); };
   $('#catGacha').onclick=startCatGacha;
   $('#confirmDelete').onclick=async()=>{if(!deletingEntry)return;try{const changed=await persistMainIntent({type:'delete',expected:deletingEntry});render();if(changed)window.ChokinBadges.evaluate();}catch(error){reportMainSaveFailure(error,'記録を削除できませんでした');}};
   $('#undoQuick').onclick=undoSave;
